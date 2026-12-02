@@ -4,6 +4,9 @@ import cors from "cors";
 import { pingQueue } from "./queue.ts";
 import { supabase } from "./supabase.ts";
 import { requireAuth, type AuthRequest } from "./middleware/auth.ts";
+import settingsRouter from "./routes/settings.ts";
+
+// Match whatever prefix your monitors route uses:
 
 const app: Express = express();
 const PORT = process.env.PORT || 4000;
@@ -17,6 +20,9 @@ app.use(
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use("/monitors", monitorsRouter);
+app.use("/settings", settingsRouter);
+
 
 // Public health check
 app.get("/", (req: Request, res: Response) => {
