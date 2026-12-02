@@ -11,6 +11,11 @@ import settingsRouter from "./routes/settings.ts";
 const app: Express = express();
 const PORT = process.env.PORT || 4000;
 
+const allowedOrigins = [
+  "http://localhost:3000",
+  process.env.FRONTEND_URL?.replace(/\/$/, ""),
+].filter(Boolean) as string[];
+
 app.use(
   cors({
     origin: allowedOrigins, // keep whatever origin config you already have
