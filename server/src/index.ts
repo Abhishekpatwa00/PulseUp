@@ -20,7 +20,7 @@ app.use(
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use("/monitors", monitorsRouter);
+
 app.use("/settings", settingsRouter);
 
 

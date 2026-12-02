@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { supabase } from "../supabase.ts"; // adjust to your Supabase service-role client path
-import { requireAuth } from "../middleware/auth.ts"; // adjust to your auth middleware path
+import { requireAuth } from "../middleware/auth.ts";// adjust to your auth middleware path
 import { notifyUser } from "../services/alerts.ts";
 
 const router = Router();
