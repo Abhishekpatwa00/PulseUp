@@ -1,12 +1,14 @@
 import { Worker } from "bullmq";
 import { connection } from "./redis.ts";
 import { supabase } from "./supabase.ts";
-import { sendDownAlert, sendRecoveryAlert } from "./alerts.ts";
+import { notifyUser } from "./alerts.ts";
 
 interface PingJobData {
   url: string;
   monitorId: string;
 }
+
+
 
 const worker = new Worker<PingJobData>(
   "ping-queue",
@@ -95,10 +97,12 @@ const worker = new Worker<PingJobData>(
       }
 
       try {
-        await sendDownAlert({
+        await notifyUser(supabase, monitor.user_id, {
+          type: "DOWN",
           monitorName: monitor.name,
-          url,
-          reason: incidentReason,
+          monitorUrl: monitor.url,
+          statusCode,
+          errorMessage,
         });
       } catch (alertErr) {
         console.error(
@@ -135,10 +139,11 @@ const worker = new Worker<PingJobData>(
         : null;
 
       try {
-        await sendRecoveryAlert({
+        await notifyUser(supabase, monitor.user_id, {
+          type: "RECOVERED",
           monitorName: monitor.name,
-          url,
-          downtimeSeconds,
+          monitorUrl: monitor.url,
+          statusCode,
         });
       } catch (alertErr) {
         console.error(
@@ -157,7 +162,11 @@ const worker = new Worker<PingJobData>(
       consecutiveFailures: nextFailures,
     });
   },
-  { connection }
+  {
+    connection,
+    removeOnComplete: { count: 0 },
+    removeOnFail: { count: 50 },
+  }
 );
 
 worker.on("completed", (job) => {

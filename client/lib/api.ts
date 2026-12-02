@@ -19,7 +19,8 @@ export interface MonitorCheck {
   status_code: number | null;
   latency_ms: number | null;
   error_message: string | null;
-  created_at: string;
+  checked_at?: string;
+  created_at?: string;
 }
 
 export interface Incident {

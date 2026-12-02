@@ -21,7 +21,7 @@ export function LandingNavbar() {
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-6 text-sm text-muted-foreground md:flex">
+        <nav className="ml-20 hidden items-center gap-6 text-sm text-muted-foreground md:flex">
           <a href="#features" className="transition-colors hover:text-foreground">
             Features
           </a>
