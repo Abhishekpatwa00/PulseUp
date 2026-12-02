@@ -11,7 +11,10 @@ const DISCORD_WEBHOOK_REGEX =
 
 // GET /settings
 router.get("/", async (req: any, res) => {
-  const userId = req.user.id;
+  // Inside GET /settings
+  const userId = req.user?.id ?? req.userId;
+
+
 
   const { data, error } = await supabase
     .from("user_settings")
@@ -20,7 +23,8 @@ router.get("/", async (req: any, res) => {
     .maybeSingle();
 
   if (error) {
-    return res.status(500).json({ error: "Failed to load alert settings" });
+    console.error("GET /settings error:", error);
+    return res.status(500).json({ error: error.message });
   }
 
   return res.json({
@@ -34,7 +38,7 @@ router.get("/", async (req: any, res) => {
 
 // PUT /settings
 router.put("/", async (req: any, res) => {
-  const userId = req.user.id;
+  const userId = req.user?.id ?? req.userId;
   const { discord_webhook_url, email_alerts_enabled, alert_email } = req.body;
 
   const cleanWebhook =
@@ -70,7 +74,8 @@ router.put("/", async (req: any, res) => {
     .single();
 
   if (error) {
-    return res.status(500).json({ error: "Failed to save settings" });
+    console.error("PUT /settings error:", error);
+    return res.status(500).json({ error: error.message });
   }
 
   return res.json({ settings: data });
