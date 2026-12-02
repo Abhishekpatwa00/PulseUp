@@ -218,19 +218,19 @@ export default function MonitorDetailPage() {
   if (error || !data) {
     return (
       <div className="space-y-4">
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/dashboard">
+        <Button render={<Link href="/dashboard" className="flex gap-2 items-center"/>} variant="ghost" size="sm">
+
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to Monitors
-          </Link>
+
         </Button>
         <Card className="border-destructive/30">
           <CardContent className="py-10 text-center">
             <p className="font-medium text-destructive">
               {error || "Monitor not found"}
             </p>
-            <Button asChild variant="outline" className="mt-4">
-              <Link href="/dashboard">Return to Dashboard</Link>
+            <Button render={<Link href="/dashboard"/>} variant="outline" className="mt-4">
+              Return to Dashboard
             </Button>
           </CardContent>
         </Card>
@@ -281,11 +281,10 @@ export default function MonitorDetailPage() {
   return (
     <div className="space-y-6">
       {/* Back Button */}
-      <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link href="/dashboard">
+      <Button render={<Link href="/dashboard" className="flex gap-2 items-center" />} variant="ghost" size="sm" className="-ml-2">
+
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to Monitors
-        </Link>
       </Button>
 
       {/* Header & Controls */}
@@ -337,16 +336,18 @@ export default function MonitorDetailPage() {
           </Button>
 
           <AlertDialog>
-            <AlertDialogTrigger asChild>
+            <AlertDialogTrigger render={
               <Button
                 variant="outline"
                 size="icon"
                 className="text-muted-foreground hover:text-destructive"
                 disabled={deleting}
                 aria-label="Delete monitor"
-              >
+                />
+            }>
+
                 <Trash2 className="h-4 w-4" />
-              </Button>
+
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
