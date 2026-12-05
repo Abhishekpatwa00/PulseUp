@@ -8,7 +8,14 @@ interface PingJobData {
   monitorId: string;
 }
 
-
+function formatDuration(totalSeconds: number): string {
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
 
 const worker = new Worker<PingJobData>(
   "ping-queue",
@@ -47,10 +54,10 @@ const worker = new Worker<PingJobData>(
       throw checkError;
     }
 
-    // 3. Read previous monitor state
+    // 3. Read previous monitor state (include user_id and url for alerts)
     const { data: monitor, error: fetchError } = await supabase
       .from("monitors")
-      .select("name, consecutive_failures")
+      .select("user_id, name, url, consecutive_failures")
       .eq("id", monitorId)
       .single();
 
@@ -97,13 +104,14 @@ const worker = new Worker<PingJobData>(
       }
 
       try {
-        await notifyUser(supabase, monitor.user_id, {
+        const alertResult = await notifyUser(supabase, monitor.user_id, {
           type: "DOWN",
           monitorName: monitor.name,
-          monitorUrl: monitor.url,
+          monitorUrl: monitor.url ?? url,
           statusCode,
-          errorMessage,
+          errorMessage: incidentReason,
         });
+        console.log(`DOWN alert result for ${monitor.name}:`, alertResult);
       } catch (alertErr) {
         console.error(
           `Down alert failed for ${monitor.name}:`,
@@ -132,19 +140,25 @@ const worker = new Worker<PingJobData>(
 
       const startedAt = resolvedIncidents?.[0]?.started_at;
       const downtimeSeconds = startedAt
-        ? Math.round(
-            (new Date(resolvedAt).getTime() - new Date(startedAt).getTime()) /
-              1000
+        ? Math.max(
+            0,
+            Math.round(
+              (new Date(resolvedAt).getTime() - new Date(startedAt).getTime()) /
+                1000
+            )
           )
         : null;
 
       try {
-        await notifyUser(supabase, monitor.user_id, {
+        const alertResult = await notifyUser(supabase, monitor.user_id, {
           type: "RECOVERED",
           monitorName: monitor.name,
-          monitorUrl: monitor.url,
+          monitorUrl: monitor.url ?? url,
           statusCode,
+          downtimeDuration:
+            downtimeSeconds !== null ? formatDuration(downtimeSeconds) : undefined,
         });
+        console.log(`RECOVERED alert result for ${monitor.name}:`, alertResult);
       } catch (alertErr) {
         console.error(
           `Recovery alert failed for ${monitor.name}:`,
