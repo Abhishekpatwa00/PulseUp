@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import crypto from "node:crypto";
 import { supabase } from "../supabase.ts";
 import { requireAuth, type AuthRequest } from "../middleware/auth.ts";
 import { notifyUser } from "../alerts.ts";
@@ -8,6 +9,31 @@ router.use(requireAuth);
 
 const DISCORD_WEBHOOK_REGEX =
   /^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[\w-]+$/;
+
+function isValidPublicWebhookUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "169.254.169.254" ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.endsWith(".local")
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // GET /settings
 router.get("/", async (req: AuthRequest, res: Response) => {
@@ -19,7 +45,9 @@ router.get("/", async (req: AuthRequest, res: Response) => {
 
     const { data, error } = await supabase
       .from("user_settings")
-      .select("discord_webhook_url, email_alerts_enabled, alert_email")
+      .select(
+        "discord_webhook_url, email_alerts_enabled, alert_email, custom_webhook_url, webhook_secret"
+      )
       .eq("user_id", userId)
       .maybeSingle();
 
@@ -33,12 +61,15 @@ router.get("/", async (req: AuthRequest, res: Response) => {
         discord_webhook_url: data?.discord_webhook_url ?? "",
         email_alerts_enabled: data?.email_alerts_enabled ?? false,
         alert_email: data?.alert_email ?? "",
+        custom_webhook_url: data?.custom_webhook_url ?? "",
+        webhook_secret: data?.webhook_secret ?? "",
       },
     });
   } catch (err) {
     console.error("GET /settings crash:", err);
     return res.status(500).json({
-      error: err instanceof Error ? err.message : "Failed to load alert settings",
+      error:
+        err instanceof Error ? err.message : "Failed to load alert settings",
     });
   }
 });
@@ -51,25 +82,57 @@ router.put("/", async (req: AuthRequest, res: Response) => {
       return res.status(401).json({ error: "Unauthorized" });
     }
 
-    const { discord_webhook_url, email_alerts_enabled, alert_email } =
-      req.body ?? {};
+    const {
+      discord_webhook_url,
+      email_alerts_enabled,
+      alert_email,
+      custom_webhook_url,
+      regenerate_secret,
+    } = req.body ?? {};
 
-    const cleanWebhook =
+    const cleanDiscord =
       typeof discord_webhook_url === "string" ? discord_webhook_url.trim() : "";
     const cleanEmail =
       typeof alert_email === "string" ? alert_email.trim() : "";
+    const cleanCustomWebhook =
+      typeof custom_webhook_url === "string" ? custom_webhook_url.trim() : "";
 
-    if (cleanWebhook && !DISCORD_WEBHOOK_REGEX.test(cleanWebhook)) {
+    if (cleanDiscord && !DISCORD_WEBHOOK_REGEX.test(cleanDiscord)) {
       return res.status(400).json({
         error:
           "Invalid Discord webhook URL (must start with https://discord.com/api/webhooks/...)",
       });
     }
 
+    if (cleanCustomWebhook && !isValidPublicWebhookUrl(cleanCustomWebhook)) {
+      return res.status(400).json({
+        error:
+          "Invalid Custom Webhook URL (must be a public http:// or https:// endpoint)",
+      });
+    }
+
     if (email_alerts_enabled && !cleanEmail) {
       return res.status(400).json({
-        error: "Please enter an alert email address when email alerts are enabled",
+        error:
+          "Please enter an alert email address when email alerts are enabled",
       });
+    }
+
+    // Check existing secret so we don't overwrite it on every normal save
+    const { data: existing } = await supabase
+      .from("user_settings")
+      .select("webhook_secret")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    let nextSecret: string | null = existing?.webhook_secret ?? null;
+
+    if (cleanCustomWebhook) {
+      if (!nextSecret || regenerate_secret) {
+        nextSecret = `whsec_${crypto.randomBytes(24).toString("hex")}`;
+      }
+    } else {
+      nextSecret = null;
     }
 
     const { data, error } = await supabase
@@ -77,14 +140,18 @@ router.put("/", async (req: AuthRequest, res: Response) => {
       .upsert(
         {
           user_id: userId,
-          discord_webhook_url: cleanWebhook || null,
+          discord_webhook_url: cleanDiscord || null,
           email_alerts_enabled: Boolean(email_alerts_enabled),
           alert_email: cleanEmail || null,
+          custom_webhook_url: cleanCustomWebhook || null,
+          webhook_secret: nextSecret,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "user_id" }
       )
-      .select("discord_webhook_url, email_alerts_enabled, alert_email")
+      .select(
+        "discord_webhook_url, email_alerts_enabled, alert_email, custom_webhook_url, webhook_secret"
+      )
       .single();
 
     if (error) {
@@ -92,7 +159,15 @@ router.put("/", async (req: AuthRequest, res: Response) => {
       return res.status(500).json({ error: error.message });
     }
 
-    return res.json({ settings: data });
+    return res.json({
+      settings: {
+        discord_webhook_url: data.discord_webhook_url ?? "",
+        email_alerts_enabled: data.email_alerts_enabled ?? false,
+        alert_email: data.alert_email ?? "",
+        custom_webhook_url: data.custom_webhook_url ?? "",
+        webhook_secret: data.webhook_secret ?? "",
+      },
+    });
   } catch (err) {
     console.error("PUT /settings crash:", err);
     return res.status(500).json({
@@ -115,9 +190,13 @@ router.post("/test", async (req: AuthRequest, res: Response) => {
       monitorUrl: "https://pulseup.dev",
     });
 
-    if (results.discord === "skipped" && results.email === "skipped") {
+    if (
+      results.discord === "skipped" &&
+      results.email === "skipped" &&
+      results.webhook === "skipped"
+    ) {
       return res.status(400).json({
-        error: "Save a Discord webhook or enable email alerts before testing",
+        error: "Configure at least one alert channel before testing",
       });
     }
 

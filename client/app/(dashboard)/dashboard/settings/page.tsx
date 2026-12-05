@@ -2,7 +2,19 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Bell, CheckCircle2, Loader2, Send } from "lucide-react";
+import {
+  ArrowLeft,
+  Bell,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Loader2,
+  RefreshCw,
+  Send,
+  Webhook,
+} from "lucide-react";
 import { useUser } from "@/context/user-context";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -22,7 +34,30 @@ interface AlertSettings {
   discord_webhook_url: string;
   email_alerts_enabled: boolean;
   alert_email: string;
+  custom_webhook_url: string;
+  webhook_secret: string;
 }
+
+const VERIFICATION_SNIPPET = `import crypto from "node:crypto";
+
+app.post("/webhooks/pulseup", express.raw({ type: "application/json" }), (req, res) => {
+  const sig = req.headers["x-pulseup-signature"];
+  const expected = "sha256=" + crypto
+    .createHmac("sha256", process.env.PULSEUP_WEBHOOK_SECRET)
+    .update(req.body)
+    .digest("hex");
+
+  if (!sig || sig !== expected) {
+    return res.status(401).json({ error: "Invalid signature" });
+  }
+
+  const { event, monitor, details } = JSON.parse(req.body.toString());
+  if (event === "monitor.down") {
+    // Notify your users or enable maintenance mode
+    console.log(monitor.name, "is down:", details.error_message);
+  }
+  res.json({ received: true });
+});`;
 
 export default function SettingsPage() {
   const { user, loading: authLoading } = useUser();
@@ -30,10 +65,15 @@ export default function SettingsPage() {
   const [discordUrl, setDiscordUrl] = useState("");
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [alertEmail, setAlertEmail] = useState("");
+  const [customWebhookUrl, setCustomWebhookUrl] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [showSnippet, setShowSnippet] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +86,8 @@ export default function SettingsPage() {
         setDiscordUrl(res.settings.discord_webhook_url || "");
         setEmailEnabled(res.settings.email_alerts_enabled);
         setAlertEmail(res.settings.alert_email || user?.email || "");
+        setCustomWebhookUrl(res.settings.custom_webhook_url || "");
+        setWebhookSecret(res.settings.webhook_secret || "");
       } catch (err) {
         setError(
           err instanceof Error ? err.message : "Failed to load settings"
@@ -58,27 +100,50 @@ export default function SettingsPage() {
     loadSettings();
   }, [authLoading, user]);
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
+  async function saveSettings(regenerateSecret = false) {
+    if (regenerateSecret) {
+      setRegenerating(true);
+    } else {
+      setSaving(true);
+    }
     setError(null);
     setMessage(null);
 
     try {
-      await apiFetch("/settings", {
+      const res = await apiFetch<{ settings: AlertSettings }>("/settings", {
         method: "PUT",
         body: JSON.stringify({
           discord_webhook_url: discordUrl.trim(),
           email_alerts_enabled: emailEnabled,
           alert_email: alertEmail.trim(),
+          custom_webhook_url: customWebhookUrl.trim(),
+          regenerate_secret: regenerateSecret,
         }),
       });
-      setMessage("Alert settings saved.");
+      setWebhookSecret(res.settings.webhook_secret || "");
+      setMessage(
+        regenerateSecret
+          ? "Webhook signing secret regenerated."
+          : "Alert settings saved."
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings");
     } finally {
       setSaving(false);
+      setRegenerating(false);
     }
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    await saveSettings(false);
+  }
+
+  async function handleCopySecret() {
+    if (!webhookSecret) return;
+    await navigator.clipboard.writeText(webhookSecret);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }
 
   async function handleTest() {
@@ -88,7 +153,7 @@ export default function SettingsPage() {
 
     try {
       const res = await apiFetch<{
-        results: { discord: string; email: string };
+        results: { discord: string; email: string; webhook?: string };
       }>("/settings/test", { method: "POST" });
 
       const parts: string[] = [];
@@ -97,6 +162,9 @@ export default function SettingsPage() {
       }
       if (res.results.email !== "skipped") {
         parts.push(`Email: ${res.results.email}`);
+      }
+      if (res.results.webhook && res.results.webhook !== "skipped") {
+        parts.push(`Webhook: ${res.results.webhook}`);
       }
       setMessage(`Test result — ${parts.join(" • ")}`);
     } catch (err) {
@@ -112,24 +180,25 @@ export default function SettingsPage() {
     return (
       <div className="mx-auto max-w-2xl space-y-6">
         <Skeleton className="h-8 w-40" />
-        <Skeleton className="h-72 w-full rounded-xl" />
+        <Skeleton className="h-96 w-full rounded-xl" />
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <Button render={<Link href="/dashboard" className="flex gap-2"/>} variant="ghost" size="sm" className="-ml-2">
-
+      <Button asChild variant="ghost" size="sm" className="-ml-2">
+        <Link href="/dashboard">
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to Monitors
-
+        </Link>
       </Button>
 
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Alert Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Choose where PulseUp notifies you when a monitor goes down or recovers.
+          Choose where PulseUp notifies you when a monitor goes down or
+          recovers.
         </p>
       </div>
 
@@ -209,8 +278,100 @@ export default function SettingsPage() {
               )}
             </div>
 
+            {/* Custom Outbound Webhook */}
+            <div className="space-y-4 rounded-lg border p-4">
+              <div className="flex items-center gap-2">
+                <Webhook className="h-4 w-4 text-primary" />
+                <Label htmlFor="custom-webhook" className="text-sm font-medium">
+                  Custom Outbound Webhook
+                </Label>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Receive signed JSON{" "}
+                <code className="rounded bg-muted px-1 py-0.5">POST</code>{" "}
+                events (<code>monitor.down</code>,{" "}
+                <code>monitor.recovered</code>) on a backup server or serverless
+                route to trigger custom notifications or maintenance banners.
+              </p>
+
+              <Input
+                id="custom-webhook"
+                type="url"
+                placeholder="https://your-backup-service.com/webhooks/pulseup"
+                value={customWebhookUrl}
+                onChange={(e) => setCustomWebhookUrl(e.target.value)}
+              />
+
+              {webhookSecret && (
+                <div className="space-y-2 pt-1">
+                  <Label htmlFor="webhook-secret" className="text-xs">
+                    Signing Secret (<code>X-PulseUp-Signature</code>)
+                  </Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="webhook-secret"
+                      readOnly
+                      value={webhookSecret}
+                      className="font-mono text-xs"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={handleCopySecret}
+                      title="Copy signing secret"
+                    >
+                      {copied ? (
+                        <Check className="h-4 w-4 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-4 w-4" />
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      disabled={regenerating || saving}
+                      onClick={() => saveSettings(true)}
+                      title="Regenerate signing secret"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 ${regenerating ? "animate-spin" : ""}`}
+                      />
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowSnippet((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  {showSnippet ? (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                      Hide Express receiver example
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      Show Express receiver example
+                    </>
+                  )}
+                </button>
+
+                {showSnippet && (
+                  <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed">
+                    <code>{VERIFICATION_SNIPPET}</code>
+                  </pre>
+                )}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" disabled={saving}>
+              <Button type="submit" disabled={saving || regenerating}>
                 {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Save Settings
               </Button>
@@ -219,7 +380,7 @@ export default function SettingsPage() {
                 type="button"
                 variant="outline"
                 onClick={handleTest}
-                disabled={testing || saving}
+                disabled={testing || saving || regenerating}
               >
                 {testing ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

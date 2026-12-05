@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import crypto from "node:crypto";
 
 export interface AlertPayload {
   type: "DOWN" | "RECOVERED" | "TEST";
@@ -143,6 +144,58 @@ export async function sendEmailAlert(toEmail: string, payload: AlertPayload) {
   }
 }
 
+export async function sendCustomWebhook(
+  webhookUrl: string,
+  secret: string | null,
+  payload: AlertPayload
+) {
+  const event =
+    payload.type === "DOWN"
+      ? "monitor.down"
+      : payload.type === "RECOVERED"
+        ? "monitor.recovered"
+        : "monitor.test";
+
+  const bodyString = JSON.stringify({
+    event,
+    timestamp: new Date().toISOString(),
+    monitor: {
+      name: payload.monitorName,
+      url: payload.monitorUrl,
+    },
+    details: {
+      status_code: payload.statusCode ?? null,
+      error_message: payload.errorMessage ?? null,
+      downtime_duration: payload.downtimeDuration ?? null,
+    },
+  });
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "User-Agent": "PulseUp-Webhook/1.0",
+    "X-PulseUp-Event": event,
+  };
+
+  if (secret) {
+    const signature = crypto
+      .createHmac("sha256", secret)
+      .update(bodyString)
+      .digest("hex");
+    headers["X-PulseUp-Signature"] = `sha256=${signature}`;
+  }
+
+  const res = await fetch(webhookUrl, {
+    method: "POST",
+    headers,
+    body: bodyString,
+    signal: AbortSignal.timeout(5000), // never let a slow user server stall the worker
+  });
+
+  if (!res.ok) {
+    throw new Error(`Custom webhook returned HTTP ${res.status}`);
+  }
+}
+
 export async function notifyUser(
   supabase: SupabaseClient,
   userId: string,
@@ -150,17 +203,20 @@ export async function notifyUser(
 ) {
   const { data: settings, error } = await supabase
     .from("user_settings")
-    .select("discord_webhook_url, email_alerts_enabled, alert_email")
+    .select(
+      "discord_webhook_url, email_alerts_enabled, alert_email, custom_webhook_url, webhook_secret"
+    )
     .eq("user_id", userId)
     .maybeSingle();
 
   if (error || !settings) {
-    return { discord: "skipped", email: "skipped" };
+    return { discord: "skipped", email: "skipped", webhook: "skipped" };
   }
 
-  const results: { discord: string; email: string } = {
+  const results = {
     discord: "skipped",
     email: "skipped",
+    webhook: "skipped",
   };
 
   const tasks: Promise<void>[] = [];
@@ -187,6 +243,23 @@ export async function notifyUser(
         .catch((err) => {
           console.error("Email alert error:", err);
           results.email = err.message;
+        })
+    );
+  }
+
+  if (settings.custom_webhook_url) {
+    tasks.push(
+      sendCustomWebhook(
+        settings.custom_webhook_url,
+        settings.webhook_secret,
+        payload
+      )
+        .then(() => {
+          results.webhook = "sent";
+        })
+        .catch((err) => {
+          console.error("Custom webhook error:", err);
+          results.webhook = err.message;
         })
     );
   }

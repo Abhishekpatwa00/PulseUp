@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { RefreshCw, Settings } from "lucide-react";
 import { useUser } from "@/context/user-context";
 import { apiFetch, type Monitor } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,12 @@ export default function DashboardPage() {
             <RefreshCw
               className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
             />
+          </Button>
+          <Button asChild variant="outline">
+            <Link href="/dashboard/settings">
+              <Settings className="mr-2 h-4 w-4" />
+              Settings
+            </Link>
           </Button>
           <AddMonitorDialog
             onCreated={(newMonitor) =>
