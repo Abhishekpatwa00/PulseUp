@@ -1,46 +1,51 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import crypto from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 export interface AlertPayload {
   type: "DOWN" | "RECOVERED" | "TEST";
   monitorName: string;
   monitorUrl: string;
-  errorMessage?: string | null;
   statusCode?: number | null;
+  errorMessage?: string | null;
   downtimeDuration?: string;
 }
 
-const EMBED_COLORS = {
-  DOWN: 0xef4444,      // Red
-  RECOVERED: 0x10b981, // Emerald
-  TEST: 0x507dbc,      // Glaucous
-};
+export interface AlertResults {
+  discord: string;
+  email: string;
+  webhook: string;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
 
 export async function sendDiscordAlert(
   webhookUrl: string,
   payload: AlertPayload
 ) {
-  const title =
-    payload.type === "DOWN"
-      ? `🔴 Monitor Down: ${payload.monitorName}`
-      : payload.type === "RECOVERED"
-        ? `🟢 Monitor Recovered: ${payload.monitorName}`
-        : `🔔 PulseUp Test Alert`;
+  const isDown = payload.type === "DOWN";
+  const isRecovered = payload.type === "RECOVERED";
 
-  const description =
-    payload.type === "DOWN"
-      ? `**${payload.monitorName}** failed consecutive health checks.`
-      : payload.type === "RECOVERED"
-        ? `**${payload.monitorName}** is back online.`
-        : `Your Discord webhook is connected to PulseUp and ready to receive outage alerts.`;
+  const title = isDown
+    ? `🔴 Monitor Down: ${payload.monitorName}`
+    : isRecovered
+      ? `🟢 Monitor Recovered: ${payload.monitorName}`
+      : `🔔 PulseUp Test Alert`;
 
-  const fields = [
-    { name: "Endpoint", value: payload.monitorUrl, inline: false },
+  const color = isDown ? 0xef4444 : isRecovered ? 0x22c55e : 0x3b82f6;
+
+  const fields: Array<{ name: string; value: string; inline?: boolean }> = [
+    { name: "URL", value: payload.monitorUrl, inline: false },
   ];
 
-  if (payload.statusCode) {
+  if (payload.statusCode !== undefined && payload.statusCode !== null) {
     fields.push({
-      name: "HTTP Status",
+      name: "Status Code",
       value: String(payload.statusCode),
       inline: true,
     });
@@ -48,8 +53,8 @@ export async function sendDiscordAlert(
 
   if (payload.errorMessage) {
     fields.push({
-      name: "Reason",
-      value: payload.errorMessage.slice(0, 200),
+      name: "Error",
+      value: payload.errorMessage,
       inline: true,
     });
   }
@@ -70,17 +75,18 @@ export async function sendDiscordAlert(
       embeds: [
         {
           title,
-          description,
-          color: EMBED_COLORS[payload.type],
+          color,
           fields,
           timestamp: new Date().toISOString(),
+          footer: { text: "PulseUp Uptime Monitoring" },
         },
       ],
     }),
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) {
-    throw new Error(`Discord webhook failed (${res.status})`);
+    throw new Error(`Discord returned HTTP ${res.status}`);
   }
 }
 
@@ -92,35 +98,64 @@ export async function sendEmailAlert(toEmail: string, payload: AlertPayload) {
     throw new Error("Email alerts are not configured on the server yet");
   }
 
-  const subject =
-    payload.type === "DOWN"
-      ? `[DOWN] ${payload.monitorName} is unreachable`
-      : payload.type === "RECOVERED"
-        ? `[RECOVERED] ${payload.monitorName} is back online`
-        : `[PulseUp] Test Alert Confirmed`;
+  const isDown = payload.type === "DOWN";
+  const isRecovered = payload.type === "RECOVERED";
 
-  const accentColor =
-    payload.type === "DOWN"
-      ? "#ef4444"
-      : payload.type === "RECOVERED"
-        ? "#10b981"
-        : "#507dbc";
+  const subject = isDown
+    ? `[DOWN] ${payload.monitorName} is unreachable`
+    : isRecovered
+      ? `[RECOVERED] ${payload.monitorName} is back online`
+      : `[TEST] PulseUp email alerts are working`;
+
+  const badgeColor = isDown ? "#dc2626" : isRecovered ? "#16a34a" : "#2563eb";
+  const statusLabel = isDown
+    ? "DOWN"
+    : isRecovered
+      ? "RECOVERED"
+      : "TEST ALERT";
+
+  const safeName = escapeHtml(payload.monitorName);
+  const safeUrl = escapeHtml(payload.monitorUrl);
+  const safeError = payload.errorMessage
+    ? escapeHtml(payload.errorMessage)
+    : null;
+  const safeDuration = payload.downtimeDuration
+    ? escapeHtml(payload.downtimeDuration)
+    : null;
 
   const htmlContent = `
-    <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden;">
-      <div style="background: ${accentColor}; color: #ffffff; padding: 16px 20px;">
-        <h2 style="margin: 0; font-size: 18px;">${subject}</h2>
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #111827;">
+      <div style="display: inline-block; padding: 4px 10px; border-radius: 999px; background: ${badgeColor}; color: #ffffff; font-size: 12px; font-weight: 600; letter-spacing: 0.04em;">
+        ${statusLabel}
       </div>
-      <div style="padding: 20px; color: #111827; font-size: 14px; line-height: 1.6;">
-        <p><strong>Monitor:</strong> ${payload.monitorName}</p>
-        <p><strong>URL:</strong> <a href="${payload.monitorUrl}">${payload.monitorUrl}</a></p>
-        ${payload.statusCode ? `<p><strong>HTTP Code:</strong> ${payload.statusCode}</p>` : ""}
-        ${payload.errorMessage ? `<p><strong>Details:</strong> ${payload.errorMessage}</p>` : ""}
-        ${payload.downtimeDuration ? `<p><strong>Downtime Duration:</strong> ${payload.downtimeDuration}</p>` : ""}
-        <p style="color: #6b7280; font-size: 12px; margin-top: 20px;">
-          Sent by PulseUp at ${new Date().toUTCString()}
-        </p>
-      </div>
+      <h2 style="margin: 16px 0 8px; font-size: 20px;">${safeName}</h2>
+      <p style="margin: 0 0 16px; color: #4b5563; font-size: 14px;">
+        <strong>URL:</strong> <a href="${safeUrl}" style="color: #2563eb;">${safeUrl}</a>
+      </p>
+      <table style="width: 100%; border-collapse: collapse; font-size: 14px; border: 1px solid #e5e7eb; border-radius: 8px;">
+        ${
+          payload.statusCode !== undefined && payload.statusCode !== null
+            ? `<tr><td style="padding: 10px 12px; border-bottom: 1px solid #e5e7eb; color: #6b7280;">Status Code</td><td style="padding: 10px 12px; border-bottom: 1px solid #e5e7eb; font-weight: 600;">${payload.statusCode}</td></tr>`
+            : ""
+        }
+        ${
+          safeError
+            ? `<tr><td style="padding: 10px 12px; border-bottom: 1px solid #e5e7eb; color: #6b7280;">Details</td><td style="padding: 10px 12px; border-bottom: 1px solid #e5e7eb;">${safeError}</td></tr>`
+            : ""
+        }
+        ${
+          safeDuration
+            ? `<tr><td style="padding: 10px 12px; border-bottom: 1px solid #e5e7eb; color: #6b7280;">Downtime Duration</td><td style="padding: 10px 12px; border-bottom: 1px solid #e5e7eb; font-weight: 600;">${safeDuration}</td></tr>`
+            : ""
+        }
+        <tr>
+          <td style="padding: 10px 12px; color: #6b7280;">Timestamp (UTC)</td>
+          <td style="padding: 10px 12px;">${new Date().toISOString()}</td>
+        </tr>
+      </table>
+      <p style="margin-top: 20px; font-size: 12px; color: #9ca3af;">
+        Sent by PulseUp Uptime Monitoring
+      </p>
     </div>
   `;
 
@@ -136,11 +171,12 @@ export async function sendEmailAlert(toEmail: string, payload: AlertPayload) {
       subject,
       htmlContent,
     }),
+    signal: AbortSignal.timeout(8000),
   });
 
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Brevo email failed (${res.status}): ${body}`);
+    const errBody = await res.text().catch(() => "");
+    throw new Error(`Brevo returned HTTP ${res.status}${errBody ? `: ${errBody}` : ""}`);
   }
 }
 
@@ -188,7 +224,7 @@ export async function sendCustomWebhook(
     method: "POST",
     headers,
     body: bodyString,
-    signal: AbortSignal.timeout(5000), // never let a slow user server stall the worker
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) {
@@ -200,7 +236,7 @@ export async function notifyUser(
   supabase: SupabaseClient,
   userId: string,
   payload: AlertPayload
-) {
+): Promise<AlertResults> {
   const { data: settings, error } = await supabase
     .from("user_settings")
     .select(
@@ -209,11 +245,16 @@ export async function notifyUser(
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (error || !settings) {
+  if (error) {
+    console.error("Failed to load user_settings for alerts:", error.message);
     return { discord: "skipped", email: "skipped", webhook: "skipped" };
   }
 
-  const results = {
+  if (!settings) {
+    return { discord: "skipped", email: "skipped", webhook: "skipped" };
+  }
+
+  const results: AlertResults = {
     discord: "skipped",
     email: "skipped",
     webhook: "skipped",
@@ -229,7 +270,7 @@ export async function notifyUser(
         })
         .catch((err) => {
           console.error("Discord alert error:", err);
-          results.discord = err.message;
+          results.discord = err instanceof Error ? err.message : "Failed";
         })
     );
   }
@@ -242,7 +283,7 @@ export async function notifyUser(
         })
         .catch((err) => {
           console.error("Email alert error:", err);
-          results.email = err.message;
+          results.email = err instanceof Error ? err.message : "Failed";
         })
     );
   }
@@ -259,7 +300,7 @@ export async function notifyUser(
         })
         .catch((err) => {
           console.error("Custom webhook error:", err);
-          results.webhook = err.message;
+          results.webhook = err instanceof Error ? err.message : "Failed";
         })
     );
   }

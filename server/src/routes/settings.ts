@@ -16,19 +16,23 @@ function isValidPublicWebhookUrl(raw: string): boolean {
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return false;
     }
+
     const host = parsed.hostname.toLowerCase();
     if (
       host === "localhost" ||
       host === "127.0.0.1" ||
       host === "0.0.0.0" ||
       host === "::1" ||
+      host === "[::1]" ||
       host === "169.254.169.254" ||
       host.startsWith("10.") ||
       host.startsWith("192.168.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
       host.endsWith(".local")
     ) {
       return false;
     }
+
     return true;
   } catch {
     return false;
@@ -118,17 +122,22 @@ router.put("/", async (req: AuthRequest, res: Response) => {
       });
     }
 
-    // Check existing secret so we don't overwrite it on every normal save
-    const { data: existing } = await supabase
+    // Preserve existing signing secret unless this is the first save or user clicked Regenerate
+    const { data: existing, error: existingError } = await supabase
       .from("user_settings")
       .select("webhook_secret")
       .eq("user_id", userId)
       .maybeSingle();
 
+    if (existingError) {
+      console.error("PUT /settings lookup error:", existingError);
+      return res.status(500).json({ error: existingError.message });
+    }
+
     let nextSecret: string | null = existing?.webhook_secret ?? null;
 
     if (cleanCustomWebhook) {
-      if (!nextSecret || regenerate_secret) {
+      if (!nextSecret || Boolean(regenerate_secret)) {
         nextSecret = `whsec_${crypto.randomBytes(24).toString("hex")}`;
       }
     } else {
