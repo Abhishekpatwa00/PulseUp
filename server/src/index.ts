@@ -5,6 +5,8 @@ import { pingQueue } from "./queue.ts";
 import { supabase } from "./supabase.ts";
 import { requireAuth, type AuthRequest } from "./middleware/auth.ts";
 import settingsRouter from "./routes/settings.ts";
+import heartbeatsRouter from "./routes/heartbeats.ts";
+import pingRouter from "./routes/ping.ts";
 
 // Match whatever prefix your monitors route uses:
 
@@ -26,7 +28,8 @@ app.use(
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
+app.use("/heartbeats", heartbeatsRouter);
+app.use("/ping", pingRouter);
 app.use("/settings", settingsRouter);
 
 

@@ -1,4 +1,4 @@
-import { Worker } from "bullmq";
+import { Queue, Worker } from "bullmq";
 import { connection } from "./redis.ts";
 import { supabase } from "./supabase.ts";
 import { notifyUser } from "./alerts.ts";
@@ -7,6 +7,10 @@ interface PingJobData {
   url: string;
   monitorId: string;
 }
+
+const HEARTBEATS_DASHBOARD_URL = `${(
+  process.env.FRONTEND_URL || "https://pulseup.dev"
+).replace(/\/$/, "")}/dashboard/heartbeats`;
 
 function formatDuration(totalSeconds: number): string {
   if (totalSeconds < 60) return `${totalSeconds}s`;
@@ -17,10 +21,68 @@ function formatDuration(totalSeconds: number): string {
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
-const worker = new Worker<PingJobData>(
+async function sweepOverdueHeartbeats() {
+  const nowIso = new Date().toISOString();
+
+  // Atomically claim overdue UP heartbeats so each outage alerts exactly once
+  const { data: overdue, error } = await supabase
+    .from("heartbeats")
+    .update({
+      status: "DOWN",
+      updated_at: nowIso,
+    })
+    .eq("status", "UP")
+    .lt("next_expected_at", nowIso)
+    .select("id, user_id, name, interval_seconds, grace_seconds");
+
+  if (error) {
+    console.error("Heartbeat sweep query failed:", error.message);
+    throw error;
+  }
+
+  if (!overdue || overdue.length === 0) {
+    return;
+  }
+
+  for (const hb of overdue) {
+    const reason = `Missed expected ping (schedule: every ${formatDuration(
+      hb.interval_seconds
+    )} + ${formatDuration(hb.grace_seconds)} grace)`;
+
+    await supabase.from("heartbeat_pings").insert({
+          heartbeat_id: hb.id,
+          event_type: "MISSED",
+          method: "SWEEPER",
+          message: reason,
+    });
+
+    try {
+      const alertResult = await notifyUser(supabase, hb.user_id, {
+        type: "DOWN",
+        monitorName: `[Cron] ${hb.name}`,
+        monitorUrl: HEARTBEATS_DASHBOARD_URL,
+        errorMessage: reason,
+      });
+      console.log(`Cron DOWN alert for ${hb.name}:`, alertResult);
+    } catch (alertErr) {
+      console.error(
+        `Cron DOWN alert failed for ${hb.name}:`,
+        alertErr instanceof Error ? alertErr.message : alertErr
+      );
+    }
+  }
+}
+
+const worker = new Worker<PingJobData | Record<string, never>>(
   "ping-queue",
   async (job) => {
-    const { url, monitorId } = job.data;
+    // Handle the 30-second cron/heartbeat deadline sweeper
+    if (job.name === "sweep-heartbeats") {
+      await sweepOverdueHeartbeats();
+      return;
+    }
+
+    const { url, monitorId } = job.data as PingJobData;
     const startTime = performance.now();
 
     let status: "UP" | "DOWN" = "DOWN";
@@ -54,7 +116,7 @@ const worker = new Worker<PingJobData>(
       throw checkError;
     }
 
-    // 3. Read previous monitor state (include user_id and url for alerts)
+    // 3. Read previous monitor state
     const { data: monitor, error: fetchError } = await supabase
       .from("monitors")
       .select("user_id, name, url, consecutive_failures")
@@ -62,7 +124,10 @@ const worker = new Worker<PingJobData>(
       .single();
 
     if (fetchError || !monitor) {
-      console.error(`Monitor lookup failed for ${monitorId}:`, fetchError?.message);
+      console.error(
+        `Monitor lookup failed for ${monitorId}:`,
+        fetchError?.message
+      );
       throw fetchError ?? new Error("Monitor not found");
     }
 
@@ -80,7 +145,10 @@ const worker = new Worker<PingJobData>(
       .eq("id", monitorId);
 
     if (updateError) {
-      console.error(`Monitor update failed for ${monitorId}:`, updateError.message);
+      console.error(
+        `Monitor update failed for ${monitorId}:`,
+        updateError.message
+      );
       throw updateError;
     }
 
@@ -156,7 +224,9 @@ const worker = new Worker<PingJobData>(
           monitorUrl: monitor.url ?? url,
           statusCode,
           downtimeDuration:
-            downtimeSeconds !== null ? formatDuration(downtimeSeconds) : undefined,
+            downtimeSeconds !== null
+              ? formatDuration(downtimeSeconds)
+              : undefined,
         });
         console.log(`RECOVERED alert result for ${monitor.name}:`, alertResult);
       } catch (alertErr) {
@@ -184,15 +254,37 @@ const worker = new Worker<PingJobData>(
 );
 
 worker.on("completed", (job) => {
-  console.log(`Job ${job.id} completed`);
+  if (job.name !== "sweep-heartbeats") {
+    console.log(`Job ${job.id} completed`);
+  }
 });
 
 worker.on("failed", (job, err) => {
-  console.error(`Job ${job?.id} failed:`, err.message);
+  console.error(`Job ${job?.id} (${job?.name}) failed:`, err.message);
 });
 
 worker.on("error", (err) => {
   console.error("Worker error:", err);
 });
+
+// Register the single 30-second repeatable sweeper job on boot
+const pingQueue = new Queue("ping-queue", { connection });
+
+pingQueue
+  .add(
+    "sweep-heartbeats",
+    {},
+    {
+      repeat: { every: 30_000 },
+      removeOnComplete: true,
+      removeOnFail: 20,
+    }
+  )
+  .then(() => {
+    console.log("Heartbeat 30s sweeper registered on ping-queue");
+  })
+  .catch((err) => {
+    console.error("Failed to register heartbeat sweeper:", err);
+  });
 
 console.log("Worker is running and listening to ping-queue...");

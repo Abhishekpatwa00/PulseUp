@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { RefreshCw, Settings } from "lucide-react";
+import { RefreshCw, Settings , Clock } from "lucide-react";
 import { useUser } from "@/context/user-context";
 import { apiFetch, type Monitor } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -80,11 +80,17 @@ export default function DashboardPage() {
               className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
             />
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/dashboard/settings">
-              <Settings className="mr-2 h-4 w-4" />
+          <Button render={<Link href="/dashboard/settings"/>} variant="outline">
+
+              <Settings className="mr-1 h-4 w-4" />
               Settings
-            </Link>
+
+          </Button>
+          <Button render={<Link href="/dashboard/heartbeats"/>} variant="outline">
+
+              <Clock className="mr-1 h-4 w-4" />
+              Cron Jobs
+
           </Button>
           <AddMonitorDialog
             onCreated={(newMonitor) =>

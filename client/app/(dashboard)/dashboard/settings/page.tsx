@@ -187,11 +187,11 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link href="/dashboard">
+      <Button render={<Link href="/dashboard"/>} variant="ghost" size="sm" className="-ml-2">
+
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to Monitors
-        </Link>
+
       </Button>
 
       <div>
