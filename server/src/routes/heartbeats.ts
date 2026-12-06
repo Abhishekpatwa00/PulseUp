@@ -7,58 +7,38 @@ const router = Router();
 router.use(requireAuth);
 
 // GET /heartbeats
-// GET /heartbeats/:id (Single heartbeat + recent 50 events)
-router.get("/:id", async (req: AuthRequest, res: Response) => {
+router.get("/", async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.userId;
     if (!userId) {
       return res.status(401).json({ error: "Unauthorized" });
     }
 
-    const id = typeof req.params.id === "string" ? req.params.id.trim() : "";
-    if (!id) {
-      return res.status(400).json({ error: "Invalid heartbeat ID" });
-    }
-
-    const { data: heartbeat, error: hbError } = await supabase
+    const { data, error } = await supabase
       .from("heartbeats")
       .select(
         "id, user_id, name, token, interval_seconds, grace_seconds, status, last_ping_at, next_expected_at, created_at"
       )
-      .eq("id", id)
       .eq("user_id", userId)
-      .maybeSingle();
+      .order("created_at", { ascending: false });
 
-    if (hbError) {
-      console.error("GET /heartbeats/:id error:", hbError);
-      return res.status(500).json({ error: hbError.message });
+    if (error) {
+      console.error("GET /heartbeats error:", error);
+      return res.status(500).json({ error: error.message });
     }
 
-    if (!heartbeat) {
-      return res.status(404).json({ error: "Cron monitor not found" });
-    }
-
-    const { data: pings, error: pingsError } = await supabase
-      .from("heartbeat_pings")
-      .select("id, event_type, method, user_agent, message, created_at")
-      .eq("heartbeat_id", id)
-      .order("created_at", { ascending: false })
-      .limit(50);
-
-    if (pingsError) {
-      console.error("GET /heartbeats/:id pings error:", pingsError);
-      return res.status(500).json({ error: pingsError.message });
-    }
-
-    return res.json({ heartbeat, pings: pings ?? [] });
+    return res.json({ heartbeats: data ?? [] });
   } catch (err) {
-    console.error("GET /heartbeats/:id crash:", err);
+    console.error("GET /heartbeats crash:", err);
     return res.status(500).json({
       error:
-        err instanceof Error ? err.message : "Failed to load cron monitor",
+        err instanceof Error ? err.message : "Failed to load cron monitors",
     });
   }
 });
+
+// GET /heartbeats/:id (Single heartbeat + recent 50 events)
+router.get("/:id", async (req: AuthRequest, res: Response) => {
 
 // POST /heartbeats
 router.post("/", async (req: AuthRequest, res: Response) => {
