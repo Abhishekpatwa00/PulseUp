@@ -7,6 +7,7 @@ import { requireAuth, type AuthRequest } from "./middleware/auth.ts";
 import settingsRouter from "./routes/settings.ts";
 import heartbeatsRouter from "./routes/heartbeats.ts";
 import pingRouter from "./routes/ping.ts";
+import statusRouter from "./routes/status.ts";
 
 // Match whatever prefix your monitors route uses:
 
@@ -31,6 +32,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use("/heartbeats", heartbeatsRouter);
 app.use("/ping", pingRouter);
 app.use("/settings", settingsRouter);
+app.use("/status", statusRouter);
 
 
 // Public health check

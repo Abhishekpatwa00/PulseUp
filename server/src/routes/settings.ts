@@ -10,6 +10,25 @@ router.use(requireAuth);
 const DISCORD_WEBHOOK_REGEX =
   /^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[\w-]+$/;
 
+const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const RESERVED_SLUGS = new Set([
+  "api",
+  "dashboard",
+  "login",
+  "signup",
+  "settings",
+  "status",
+  "admin",
+  "health",
+  "ping",
+  "heartbeats",
+  "monitors",
+]);
+
+const SETTINGS_COLUMNS =
+  "discord_webhook_url, email_alerts_enabled, alert_email, custom_webhook_url, webhook_secret, status_page_slug, status_page_title";
+
 function isValidPublicWebhookUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
@@ -49,9 +68,7 @@ router.get("/", async (req: AuthRequest, res: Response) => {
 
     const { data, error } = await supabase
       .from("user_settings")
-      .select(
-        "discord_webhook_url, email_alerts_enabled, alert_email, custom_webhook_url, webhook_secret"
-      )
+      .select(SETTINGS_COLUMNS)
       .eq("user_id", userId)
       .maybeSingle();
 
@@ -67,6 +84,8 @@ router.get("/", async (req: AuthRequest, res: Response) => {
         alert_email: data?.alert_email ?? "",
         custom_webhook_url: data?.custom_webhook_url ?? "",
         webhook_secret: data?.webhook_secret ?? "",
+        status_page_slug: data?.status_page_slug ?? "",
+        status_page_title: data?.status_page_title ?? "",
       },
     });
   } catch (err) {
@@ -91,6 +110,8 @@ router.put("/", async (req: AuthRequest, res: Response) => {
       email_alerts_enabled,
       alert_email,
       custom_webhook_url,
+      status_page_slug,
+      status_page_title,
       regenerate_secret,
     } = req.body ?? {};
 
@@ -100,6 +121,14 @@ router.put("/", async (req: AuthRequest, res: Response) => {
       typeof alert_email === "string" ? alert_email.trim() : "";
     const cleanCustomWebhook =
       typeof custom_webhook_url === "string" ? custom_webhook_url.trim() : "";
+    const cleanSlug =
+      typeof status_page_slug === "string"
+        ? status_page_slug.trim().toLowerCase()
+        : "";
+    const cleanPageTitle =
+      typeof status_page_title === "string"
+        ? status_page_title.trim().slice(0, 80)
+        : "";
 
     if (cleanDiscord && !DISCORD_WEBHOOK_REGEX.test(cleanDiscord)) {
       return res.status(400).json({
@@ -122,7 +151,26 @@ router.put("/", async (req: AuthRequest, res: Response) => {
       });
     }
 
-    // Preserve existing signing secret unless this is the first save or user clicked Regenerate
+    if (cleanSlug) {
+      if (
+        cleanSlug.length < 3 ||
+        cleanSlug.length > 40 ||
+        !SLUG_REGEX.test(cleanSlug)
+      ) {
+        return res.status(400).json({
+          error:
+            "Slug must be 3–40 lowercase letters, numbers, or hyphens (e.g. my-app)",
+        });
+      }
+
+      if (RESERVED_SLUGS.has(cleanSlug)) {
+        return res
+          .status(400)
+          .json({ error: "That status page slug is reserved" });
+      }
+    }
+
+    // Preserve existing signing secret unless first save or user clicked Regenerate
     const { data: existing, error: existingError } = await supabase
       .from("user_settings")
       .select("webhook_secret")
@@ -154,16 +202,21 @@ router.put("/", async (req: AuthRequest, res: Response) => {
           alert_email: cleanEmail || null,
           custom_webhook_url: cleanCustomWebhook || null,
           webhook_secret: nextSecret,
+          status_page_slug: cleanSlug || null,
+          status_page_title: cleanPageTitle || null,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "user_id" }
       )
-      .select(
-        "discord_webhook_url, email_alerts_enabled, alert_email, custom_webhook_url, webhook_secret"
-      )
+      .select(SETTINGS_COLUMNS)
       .single();
 
     if (error) {
+      if (error.code === "23505") {
+        return res
+          .status(409)
+          .json({ error: "That status page slug is already taken" });
+      }
       console.error("PUT /settings error:", error);
       return res.status(500).json({ error: error.message });
     }
@@ -175,6 +228,8 @@ router.put("/", async (req: AuthRequest, res: Response) => {
         alert_email: data.alert_email ?? "",
         custom_webhook_url: data.custom_webhook_url ?? "",
         webhook_secret: data.webhook_secret ?? "",
+        status_page_slug: data.status_page_slug ?? "",
+        status_page_title: data.status_page_title ?? "",
       },
     });
   } catch (err) {
@@ -196,7 +251,9 @@ router.post("/test", async (req: AuthRequest, res: Response) => {
     const results = await notifyUser(supabase, userId, {
       type: "TEST",
       monitorName: "PulseUp Test Monitor",
-      monitorUrl: "https://pulseup.dev",
+      monitorUrl: `${(
+        process.env.FRONTEND_URL || "https://pulseup.dev"
+      ).replace(/\/$/, "")}/dashboard`,
     });
 
     if (

@@ -1,17 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
   Bell,
   Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
   Loader2,
+  Mail,
   RefreshCw,
+  Save,
   Send,
   Webhook,
 } from "lucide-react";
@@ -27,104 +31,115 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 
-interface AlertSettings {
+interface UserSettings {
   discord_webhook_url: string;
   email_alerts_enabled: boolean;
   alert_email: string;
   custom_webhook_url: string;
   webhook_secret: string;
+  status_page_slug: string;
+  status_page_title: string;
 }
 
-const VERIFICATION_SNIPPET = `import crypto from "node:crypto";
-
-app.post("/webhooks/pulseup", express.raw({ type: "application/json" }), (req, res) => {
-  const sig = req.headers["x-pulseup-signature"];
-  const expected = "sha256=" + crypto
-    .createHmac("sha256", process.env.PULSEUP_WEBHOOK_SECRET)
-    .update(req.body)
-    .digest("hex");
-
-  if (!sig || sig !== expected) {
-    return res.status(401).json({ error: "Invalid signature" });
-  }
-
-  const { event, monitor, details } = JSON.parse(req.body.toString());
-  if (event === "monitor.down") {
-    // Notify your users or enable maintenance mode
-    console.log(monitor.name, "is down:", details.error_message);
-  }
-  res.json({ received: true });
-});`;
+interface TestResults {
+  discord: string;
+  email: string;
+  webhook: string;
+}
 
 export default function SettingsPage() {
   const { user, loading: authLoading } = useUser();
-
-  const [discordUrl, setDiscordUrl] = useState("");
-  const [emailEnabled, setEmailEnabled] = useState(false);
-  const [alertEmail, setAlertEmail] = useState("");
-  const [customWebhookUrl, setCustomWebhookUrl] = useState("");
-  const [webhookSecret, setWebhookSecret] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [showSnippet, setShowSnippet] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+
+  // Form fields
+  const [discordWebhookUrl, setDiscordWebhookUrl] = useState("");
+  const [emailAlertsEnabled, setEmailAlertsEnabled] = useState(false);
+  const [alertEmail, setAlertEmail] = useState("");
+  const [customWebhookUrl, setCustomWebhookUrl] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState("");
+  const [statusPageSlug, setStatusPageSlug] = useState("");
+  const [savedSlug, setSavedSlug] = useState("");
+  const [statusPageTitle, setStatusPageTitle] = useState("");
+
+  // UI state
+  const [origin, setOrigin] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<TestResults | null>(null);
 
   useEffect(() => {
-    if (authLoading || !user) return;
+    setOrigin(window.location.origin);
+  }, []);
 
-    async function loadSettings() {
-      try {
-        const res = await apiFetch<{ settings: AlertSettings }>("/settings");
-        setDiscordUrl(res.settings.discord_webhook_url || "");
-        setEmailEnabled(res.settings.email_alerts_enabled);
-        setAlertEmail(res.settings.alert_email || user?.email || "");
-        setCustomWebhookUrl(res.settings.custom_webhook_url || "");
-        setWebhookSecret(res.settings.webhook_secret || "");
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to load settings"
-        );
-      } finally {
-        setLoading(false);
-      }
+  const applySettings = useCallback((s: UserSettings) => {
+    setDiscordWebhookUrl(s.discord_webhook_url ?? "");
+    setEmailAlertsEnabled(Boolean(s.email_alerts_enabled));
+    setAlertEmail(s.alert_email ?? "");
+    setCustomWebhookUrl(s.custom_webhook_url ?? "");
+    setWebhookSecret(s.webhook_secret ?? "");
+    setStatusPageSlug(s.status_page_slug ?? "");
+    setSavedSlug(s.status_page_slug ?? "");
+    setStatusPageTitle(s.status_page_title ?? "");
+  }, []);
+
+  const loadSettings = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await apiFetch<{ settings: UserSettings }>("/settings");
+      applySettings(res.settings);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load alert settings"
+      );
+    } finally {
+      setLoading(false);
     }
+  }, [applySettings]);
 
-    loadSettings();
-  }, [authLoading, user]);
+  useEffect(() => {
+    if (!authLoading && user) {
+      loadSettings();
+    }
+  }, [authLoading, user, loadSettings]);
 
   async function saveSettings(regenerateSecret = false) {
+    setError(null);
+    setSuccess(null);
+    setTestResults(null);
+
     if (regenerateSecret) {
       setRegenerating(true);
     } else {
       setSaving(true);
     }
-    setError(null);
-    setMessage(null);
 
     try {
-      const res = await apiFetch<{ settings: AlertSettings }>("/settings", {
+      const res = await apiFetch<{ settings: UserSettings }>("/settings", {
         method: "PUT",
         body: JSON.stringify({
-          discord_webhook_url: discordUrl.trim(),
-          email_alerts_enabled: emailEnabled,
+          discord_webhook_url: discordWebhookUrl.trim(),
+          email_alerts_enabled: emailAlertsEnabled,
           alert_email: alertEmail.trim(),
           custom_webhook_url: customWebhookUrl.trim(),
+          status_page_slug: statusPageSlug.trim().toLowerCase(),
+          status_page_title: statusPageTitle.trim(),
           regenerate_secret: regenerateSecret,
         }),
       });
-      setWebhookSecret(res.settings.webhook_secret || "");
-      setMessage(
+
+      applySettings(res.settings);
+      setSuccess(
         regenerateSecret
           ? "Webhook signing secret regenerated."
-          : "Alert settings saved."
+          : "Settings saved."
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings");
@@ -134,39 +149,22 @@ export default function SettingsPage() {
     }
   }
 
-  async function handleSave(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     await saveSettings(false);
   }
 
-  async function handleCopySecret() {
-    if (!webhookSecret) return;
-    await navigator.clipboard.writeText(webhookSecret);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
-
-  async function handleTest() {
+  async function handleSendTestAlert() {
     setTesting(true);
     setError(null);
-    setMessage(null);
+    setSuccess(null);
+    setTestResults(null);
 
     try {
-      const res = await apiFetch<{
-        results: { discord: string; email: string; webhook?: string };
-      }>("/settings/test", { method: "POST" });
-
-      const parts: string[] = [];
-      if (res.results.discord !== "skipped") {
-        parts.push(`Discord: ${res.results.discord}`);
-      }
-      if (res.results.email !== "skipped") {
-        parts.push(`Email: ${res.results.email}`);
-      }
-      if (res.results.webhook && res.results.webhook !== "skipped") {
-        parts.push(`Webhook: ${res.results.webhook}`);
-      }
-      setMessage(`Test result — ${parts.join(" • ")}`);
+      const res = await apiFetch<{ results: TestResults }>("/settings/test", {
+        method: "POST",
+      });
+      setTestResults(res.results);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to send test alert"
@@ -176,223 +174,371 @@ export default function SettingsPage() {
     }
   }
 
+  async function copyText(key: string, value: string) {
+    await navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  }
+
+  const publicStatusUrl = statusPageSlug
+    ? `${origin}/status/${statusPageSlug}`
+    : "";
+  const isSlugUnsaved = statusPageSlug !== savedSlug;
+
   if (loading || authLoading) {
     return (
-      <div className="mx-auto max-w-2xl space-y-6">
+      <div className="mx-auto max-w-3xl space-y-6">
         <Skeleton className="h-8 w-40" />
-        <Skeleton className="h-96 w-full rounded-xl" />
+        <Skeleton className="h-44 w-full rounded-xl" />
+        <Skeleton className="h-44 w-full rounded-xl" />
+        <Skeleton className="h-56 w-full rounded-xl" />
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <Button render={<Link href="/dashboard"/>} variant="ghost" size="sm" className="-ml-2">
-
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to Monitors
-
+    <div className="mx-auto max-w-3xl space-y-6">
+      <Button
+        render={<Link href="/dashboard" />}
+        nativeButton={false}
+        variant="ghost"
+        size="sm"
+        className="-ml-2"
+      >
+        <ArrowLeft className="mr-2 h-4 w-4" />
+        Back to Monitors
       </Button>
 
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Alert Settings</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Choose where PulseUp notifies you when a monitor goes down or
-          recovers.
+          Configure your public status page and alert channels for uptime and
+          cron monitors.
         </p>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Bell className="h-4 w-4 text-primary" />
-            Notification Channels
-          </CardTitle>
-          <CardDescription>
-            Alerts trigger after 2 consecutive failed checks and again when the
-            endpoint recovers.
-          </CardDescription>
-        </CardHeader>
+      {error && (
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {error}
+        </div>
+      )}
 
-        <CardContent>
-          <form onSubmit={handleSave} className="space-y-6">
-            {error && (
-              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                {error}
-              </div>
-            )}
+      {success && (
+        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-400">
+          {success}
+        </div>
+      )}
 
-            {message && (
-              <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-400">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>{message}</span>
-              </div>
-            )}
+      {testResults && (
+        <div className="space-y-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-400">
+          <p className="font-medium">Test alert finished:</p>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+            <span>
+              <strong>Discord:</strong> {testResults.discord}
+            </span>
+            <span>
+              <strong>Email:</strong> {testResults.email}
+            </span>
+            <span>
+              <strong>Webhook:</strong> {testResults.webhook}
+            </span>
+          </div>
+        </div>
+      )}
 
-            {/* Discord Webhook */}
-            <div className="space-y-2">
-              <Label htmlFor="discord-webhook">Discord Webhook URL</Label>
-              <Input
-                id="discord-webhook"
-                type="url"
-                placeholder="https://discord.com/api/webhooks/..."
-                value={discordUrl}
-                onChange={(e) => setDiscordUrl(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                In Discord: Server Settings → Integrations → Webhooks → New
-                Webhook → Copy Webhook URL.
-              </p>
-            </div>
-
-            {/* Email Alerts */}
-            <div className="space-y-4 rounded-lg border p-4">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <Label htmlFor="email-toggle" className="text-sm font-medium">
-                    Email Notifications
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Receive DOWN and RECOVERED incident summaries by email.
-                  </p>
-                </div>
-                <Switch
-                  id="email-toggle"
-                  checked={emailEnabled}
-                  onCheckedChange={setEmailEnabled}
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Public Status Page */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Globe className="h-4 w-4 text-primary" />
+              Public Status Page
+            </CardTitle>
+            <CardDescription>
+              Claim a public URL to share live uptime, cron health, and recent
+              incidents without requiring a login.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="status-title">Page Title</Label>
+                <Input
+                  id="status-title"
+                  placeholder="PulseUp System Status"
+                  value={statusPageTitle}
+                  onChange={(e) => setStatusPageTitle(e.target.value)}
                 />
               </div>
 
-              {emailEnabled && (
-                <div className="space-y-2 pt-2">
-                  <Label htmlFor="alert-email">Alert Email Address</Label>
-                  <Input
-                    id="alert-email"
-                    type="email"
-                    required
-                    placeholder="you@example.com"
-                    value={alertEmail}
-                    onChange={(e) => setAlertEmail(e.target.value)}
-                  />
-                </div>
-              )}
+              <div className="space-y-2">
+                <Label htmlFor="status-slug">Custom Slug</Label>
+                <Input
+                  id="status-slug"
+                  placeholder="my-app"
+                  value={statusPageSlug}
+                  onChange={(e) =>
+                    setStatusPageSlug(
+                      e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "")
+                    )
+                  }
+                />
+                <p className="text-xs text-muted-foreground">
+                  3–40 lowercase letters, numbers, or hyphens.
+                </p>
+              </div>
             </div>
 
-            {/* Custom Outbound Webhook */}
-            <div className="space-y-4 rounded-lg border p-4">
-              <div className="flex items-center gap-2">
-                <Webhook className="h-4 w-4 text-primary" />
-                <Label htmlFor="custom-webhook" className="text-sm font-medium">
-                  Custom Outbound Webhook
-                </Label>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Receive signed JSON{" "}
-                <code className="rounded bg-muted px-1 py-0.5">POST</code>{" "}
-                events (<code>monitor.down</code>,{" "}
-                <code>monitor.recovered</code>) on a backup server or serverless
-                route to trigger custom notifications or maintenance banners.
-              </p>
+            {statusPageSlug && (
+              <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <code className="block truncate font-mono text-xs text-foreground">
+                    {publicStatusUrl || `/status/${statusPageSlug}`}
+                  </code>
+                  {isSlugUnsaved && (
+                    <p className="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400">
+                      Click Save Settings to publish this slug.
+                    </p>
+                  )}
+                </div>
 
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      copyText(
+                        "status-url",
+                        publicStatusUrl || `/status/${statusPageSlug}`
+                      )
+                    }
+                  >
+                    {copiedKey === "status-url" ? (
+                      <>
+                        <Check className="mr-1.5 h-3.5 w-3.5 text-emerald-500" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="mr-1.5 h-3.5 w-3.5" />
+                        Copy URL
+                      </>
+                    )}
+                  </Button>
+
+                  {savedSlug && !isSlugUnsaved && (
+                    <Button
+                      render={
+                        <Link
+                          href={`/status/${savedSlug}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        />
+                      }
+                      nativeButton={false}
+                      size="sm"
+                      variant="outline"
+                    >
+                      <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                      Open
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Email Alerts */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Mail className="h-4 w-4 text-primary" />
+              Email Alerts
+            </CardTitle>
+            <CardDescription>
+              Receive DOWN and RECOVERED notifications directly in your inbox.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+              <div>
+                <p className="text-sm font-medium">Enable Email Alerts</p>
+                <p className="text-xs text-muted-foreground">
+                  Send incident emails when a monitor or cron job goes down.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={emailAlertsEnabled}
+                onClick={() => setEmailAlertsEnabled((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  emailAlertsEnabled ? "bg-primary" : "bg-muted-foreground/30"
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-background shadow-xs transition-transform ${
+                    emailAlertsEnabled ? "translate-x-5" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="alert-email">Alert Email Address</Label>
+              <Input
+                id="alert-email"
+                type="email"
+                placeholder="you@example.com"
+                value={alertEmail}
+                onChange={(e) => setAlertEmail(e.target.value)}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Discord Webhook */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Bell className="h-4 w-4 text-primary" />
+              Discord Notifications
+            </CardTitle>
+            <CardDescription>
+              Paste a Discord channel webhook URL to post rich incident embeds.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <Label htmlFor="discord-webhook">Discord Webhook URL</Label>
+            <Input
+              id="discord-webhook"
+              type="url"
+              placeholder="https://discord.com/api/webhooks/..."
+              value={discordWebhookUrl}
+              onChange={(e) => setDiscordWebhookUrl(e.target.value)}
+            />
+          </CardContent>
+        </Card>
+
+        {/* Custom Outbound Webhook */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Webhook className="h-4 w-4 text-primary" />
+              Custom Outbound Webhook
+            </CardTitle>
+            <CardDescription>
+              Receive JSON payloads signed with{" "}
+              <code className="rounded bg-muted px-1 py-0.5">
+                X-PulseUp-Signature
+              </code>{" "}
+              (HMAC-SHA256) on every outage and recovery.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="custom-webhook">Webhook Endpoint URL</Label>
               <Input
                 id="custom-webhook"
                 type="url"
-                placeholder="https://your-backup-service.com/webhooks/pulseup"
+                placeholder="https://your-server.com/webhooks/pulseup"
                 value={customWebhookUrl}
                 onChange={(e) => setCustomWebhookUrl(e.target.value)}
               />
+            </div>
 
-              {webhookSecret && (
-                <div className="space-y-2 pt-1">
-                  <Label htmlFor="webhook-secret" className="text-xs">
-                    Signing Secret (<code>X-PulseUp-Signature</code>)
+            {webhookSecret && (
+              <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="flex items-center gap-1.5 text-xs">
+                    <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
+                    Signing Secret
                   </Label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id="webhook-secret"
-                      readOnly
-                      value={webhookSecret}
-                      className="font-mono text-xs"
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={regenerating || saving}
+                    onClick={() => saveSettings(true)}
+                    className="h-7 px-2 text-xs"
+                  >
+                    <RefreshCw
+                      className={`mr-1.5 h-3 w-3 ${
+                        regenerating ? "animate-spin" : ""
+                      }`}
                     />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      onClick={handleCopySecret}
-                      title="Copy signing secret"
-                    >
-                      {copied ? (
-                        <Check className="h-4 w-4 text-emerald-500" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      disabled={regenerating || saving}
-                      onClick={() => saveSettings(true)}
-                      title="Regenerate signing secret"
-                    >
-                      <RefreshCw
-                        className={`h-4 w-4 ${regenerating ? "animate-spin" : ""}`}
-                      />
-                    </Button>
-                  </div>
+                    Regenerate
+                  </Button>
                 </div>
-              )}
 
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowSnippet((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                >
-                  {showSnippet ? (
-                    <>
-                      <ChevronUp className="h-3.5 w-3.5" />
-                      Hide Express receiver example
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="h-3.5 w-3.5" />
-                      Show Express receiver example
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 truncate rounded border bg-background px-2.5 py-1.5 font-mono text-xs">
+                    {showSecret
+                      ? webhookSecret
+                      : `${webhookSecret.slice(0, 10)}${"•".repeat(24)}`}
+                  </code>
 
-                {showSnippet && (
-                  <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed">
-                    <code>{VERIFICATION_SNIPPET}</code>
-                  </pre>
-                )}
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    onClick={() => setShowSecret((prev) => !prev)}
+                    aria-label={showSecret ? "Hide secret" : "Reveal secret"}
+                  >
+                    {showSecret ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    onClick={() => copyText("webhook-secret", webhookSecret)}
+                    aria-label="Copy signing secret"
+                  >
+                    {copiedKey === "webhook-secret" ? (
+                      <Check className="h-4 w-4 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                  </Button>
+                </div>
               </div>
-            </div>
+            )}
+          </CardContent>
+        </Card>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" disabled={saving || regenerating}>
-                {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Save Settings
-              </Button>
+        {/* Bottom Action Bar */}
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={testing || saving || regenerating}
+            onClick={handleSendTestAlert}
+          >
+            {testing ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Send className="mr-2 h-4 w-4" />
+            )}
+            Send Test Alert
+          </Button>
 
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleTest}
-                disabled={testing || saving || regenerating}
-              >
-                {testing ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="mr-2 h-4 w-4" />
-                )}
-                Send Test Alert
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+          <Button type="submit" disabled={saving || regenerating}>
+            {saving ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="mr-2 h-4 w-4" />
+            )}
+            Save Settings
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }

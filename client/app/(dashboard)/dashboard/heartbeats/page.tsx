@@ -514,18 +514,19 @@ export default function HeartbeatsPage() {
             const isBusy = busyId === hb.id;
 
             return (
-              <Link
-                key={hb.id}
-                href={`/dashboard/heartbeats/${hb.id}`}
-                className="text-base font-semibold hover:underline"
-              >
-                <Card >
+
+                <Card key={hb.id}>
                   <CardContent className="space-y-4 pt-6">
                     {/* Top Row: Name, Status, Actions */}
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <Link
+                          href={`/dashboard/heartbeats/${hb.id}`}
+                          className="text-base font-semibold hover:underline"
+                        >
                           <h3 className="text-base font-semibold">{hb.name}</h3>
+                        </Link>
                           <span
                             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.classes}`}
                           >
@@ -654,7 +655,7 @@ export default function HeartbeatsPage() {
                     </div>
                   </CardContent>
                 </Card>
-              </Link>
+
 
             );
           })}
