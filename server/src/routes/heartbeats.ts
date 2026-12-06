@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { supabase } from "../supabase.ts";
 import { requireAuth, type AuthRequest } from "../middleware/auth.ts";
 
+
 const router = Router();
 router.use(requireAuth);
 

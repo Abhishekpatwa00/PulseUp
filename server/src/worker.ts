@@ -49,18 +49,27 @@ async function sweepOverdueHeartbeats() {
       hb.interval_seconds
     )} + ${formatDuration(hb.grace_seconds)} grace)`;
 
-    await supabase.from("heartbeat_pings").insert({
-          heartbeat_id: hb.id,
-          event_type: "MISSED",
-          method: "SWEEPER",
-          message: reason,
+    // Record the missed deadline in ping history
+    const { error: logError } = await supabase.from("heartbeat_pings").insert({
+      heartbeat_id: hb.id,
+      event_type: "MISSED",
+      method: "SWEEPER",
+      message: reason,
     });
 
+    if (logError) {
+      console.error(
+        `Failed to log MISSED event for ${hb.name}:`,
+        logError.message
+      );
+    }
+
+    // Fire DOWN alert across Discord, Email, and Custom Webhook
     try {
       const alertResult = await notifyUser(supabase, hb.user_id, {
         type: "DOWN",
         monitorName: `[Cron] ${hb.name}`,
-        monitorUrl: HEARTBEATS_DASHBOARD_URL,
+        monitorUrl: `${HEARTBEATS_DASHBOARD_URL}/${hb.id}`,
         errorMessage: reason,
       });
       console.log(`Cron DOWN alert for ${hb.name}:`, alertResult);
@@ -76,7 +85,7 @@ async function sweepOverdueHeartbeats() {
 const worker = new Worker<PingJobData | Record<string, never>>(
   "ping-queue",
   async (job) => {
-    // Handle the 30-second cron/heartbeat deadline sweeper
+    // 0. Handle the 30-second cron/heartbeat deadline sweeper
     if (job.name === "sweep-heartbeats") {
       await sweepOverdueHeartbeats();
       return;
