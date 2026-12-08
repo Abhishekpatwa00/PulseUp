@@ -5,7 +5,7 @@ const router = Router();
 
 interface CheckRow {
   monitor_id: string;
-  status: "UP" | "DOWN";
+  status: string;
   latency_ms: number | null;
   status_code: number | null;
   checked_at: string;
@@ -46,26 +46,29 @@ router.get("/:slug", async (req: Request, res: Response) => {
         .select("id, name, url, status, last_checked_at")
         .eq("user_id", settings.user_id)
         .eq("is_active", true)
-        .order("checked_at", { ascending: true }),
+        .order("created_at", { ascending: true }),
       supabase
         .from("heartbeats")
         .select("id, name, status, last_ping_at, interval_seconds")
         .eq("user_id", settings.user_id)
         .neq("status", "PAUSED")
-        .order("checked_at", { ascending: true }),
+        .order("created_at", { ascending: true }),
     ]);
 
     if (monitorsRes.error) {
       console.error("Status monitors error:", monitorsRes.error);
       return res.status(500).json({ error: "Failed to load monitors" });
     }
+    if (heartbeatsRes.error) {
+      console.error("Status heartbeats error:", heartbeatsRes.error);
+    }
 
     const monitors = monitorsRes.data ?? [];
     const heartbeats = heartbeatsRes.data ?? [];
     const monitorIds = monitors.map((m) => m.id);
 
-    // 3. Fetch recent checks + recent incidents for those monitors
-    let checksByMonitor = new Map<string, CheckRow[]>();
+    // 3. Fetch recent checks (checked_at) + recent incidents for those monitors
+    const checksByMonitor = new Map<string, CheckRow[]>();
     let incidents: Array<{
       id: string;
       monitor_id: string;
@@ -93,11 +96,22 @@ router.get("/:slug", async (req: Request, res: Response) => {
           .limit(10),
       ]);
 
+      if (checksRes.error) {
+        console.error("Status monitor_checks error:", checksRes.error);
+      }
+      if (incidentsRes.error) {
+        console.error("Status incidents error:", incidentsRes.error);
+      }
+
       if (checksRes.data) {
         for (const row of checksRes.data as CheckRow[]) {
           const list = checksByMonitor.get(row.monitor_id) ?? [];
           if (list.length < 30) {
-            list.push(row);
+            list.push({
+              ...row,
+              status:
+                String(row.status).toUpperCase() === "UP" ? "UP" : "DOWN",
+            });
             checksByMonitor.set(row.monitor_id, list);
           }
         }
@@ -148,9 +162,10 @@ router.get("/:slug", async (req: Request, res: Response) => {
         uptime_percent: uptimePercent,
         avg_latency_ms: avgLatencyMs,
         recent_checks: recentChronological.map((c) => ({
-          status: c.status,
+          status: c.status as "UP" | "DOWN",
           latency_ms: c.latency_ms,
           status_code: c.status_code,
+          created_at: c.checked_at,
           checked_at: c.checked_at,
         })),
       };
