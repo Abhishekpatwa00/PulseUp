@@ -8,7 +8,7 @@ interface CheckRow {
   status: "UP" | "DOWN";
   latency_ms: number | null;
   status_code: number | null;
-  created_at: string;
+  checked_at: string;
 }
 
 // GET /status/:slug (Public, unauthenticated)
@@ -46,13 +46,13 @@ router.get("/:slug", async (req: Request, res: Response) => {
         .select("id, name, url, status, last_checked_at")
         .eq("user_id", settings.user_id)
         .eq("is_active", true)
-        .order("created_at", { ascending: true }),
+        .order("checked_at", { ascending: true }),
       supabase
         .from("heartbeats")
         .select("id, name, status, last_ping_at, interval_seconds")
         .eq("user_id", settings.user_id)
         .neq("status", "PAUSED")
-        .order("created_at", { ascending: true }),
+        .order("checked_at", { ascending: true }),
     ]);
 
     if (monitorsRes.error) {
@@ -81,9 +81,9 @@ router.get("/:slug", async (req: Request, res: Response) => {
       const [checksRes, incidentsRes] = await Promise.all([
         supabase
           .from("monitor_checks")
-          .select("monitor_id, status, latency_ms, status_code, created_at")
+          .select("monitor_id, status, latency_ms, status_code, checked_at")
           .in("monitor_id", monitorIds)
-          .order("created_at", { ascending: false })
+          .order("checked_at", { ascending: false })
           .limit(Math.min(monitorIds.length * 40, 1000)),
         supabase
           .from("incidents")
@@ -151,7 +151,7 @@ router.get("/:slug", async (req: Request, res: Response) => {
           status: c.status,
           latency_ms: c.latency_ms,
           status_code: c.status_code,
-          created_at: c.created_at,
+          checked_at: c.checked_at,
         })),
       };
     });
